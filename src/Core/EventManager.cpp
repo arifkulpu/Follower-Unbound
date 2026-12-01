@@ -566,22 +566,24 @@ namespace FollowerUnbound
         auto* fm = FollowerManager::GetSingleton();
         fm->UpdateGameTimeNeeds();
 
-        // Hızlı seyahat sonrası tüm aktif takipçileri oyuncunun yanına getir
-        if (auto* tasks = SKSE::GetTaskInterface()) {
-            tasks->AddTask([]() {
-                auto* player = RE::PlayerCharacter::GetSingleton();
-                if (!player) return;
-                auto* fm = FollowerManager::GetSingleton();
-                auto followers = fm->GetActiveFollowers();
-                for (auto* follower : followers) {
-                    if (follower && !follower->IsDead()) {
-                        fm->TeleportFollowerToPlayer(follower->GetFormID());
+        // Hızlı seyahat sonrası tüm aktif takipçileri oyuncunun yanına getir (yalnızca otomatik ışınlanma açıksa)
+        if (Settings::GetSingleton()->enableFollowerTeleport) {
+            if (auto* tasks = SKSE::GetTaskInterface()) {
+                tasks->AddTask([]() {
+                    auto* player = RE::PlayerCharacter::GetSingleton();
+                    if (!player) return;
+                    auto* fm = FollowerManager::GetSingleton();
+                    auto followers = fm->GetActiveFollowers();
+                    for (auto* follower : followers) {
+                        if (follower && !follower->IsDead()) {
+                            fm->TeleportFollowerToPlayer(follower->GetFormID());
+                        }
                     }
-                }
-            });
+                });
+            }
         }
 
-        logger::info("TESFastTravelEndEvent: follower needs updated after journey, followers teleported to player.");
+        logger::info("TESFastTravelEndEvent: follower needs updated after journey.");
         return RE::BSEventNotifyControl::kContinue;
     }
 
@@ -593,20 +595,38 @@ namespace FollowerUnbound
         auto* fm = FollowerManager::GetSingleton();
         fm->UpdateGameTimeNeeds();
 
-        // Hücre geçişi (yükleme kapısı, zindan girişi, ışınlanma vb.) sonrası
-        // eski hücrede kalan takipçileri oyuncunun yeni hücresine taşı
+        // Otomatik ışınlanma kapalıysa hiçbir şey yapma
+        if (!Settings::GetSingleton()->enableFollowerTeleport) {
+            return RE::BSEventNotifyControl::kContinue;
+        }
+
+        // Hücre geçişi (yükleme kapısı, zindan girişi, şehir kapısı vb.) sonrası
+        // eski dünyada veya iç/dış mekan geçişinde kalan takipçileri oyuncunun yanına taşı.
+        // NOT: Aynı açık dünyada (ör. Tamriel'de at sürerken) bir dış hücreden diğerine geçişte ışınlama YAPMA!
         if (auto* tasks = SKSE::GetTaskInterface()) {
             tasks->AddTask([]() {
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 if (!player) return;
                 auto* cell = player->GetParentCell();
                 if (!cell) return;
+                auto* playerWorld = player->GetWorldspace();
+                const bool playerIsInterior = cell->IsInteriorCell();
 
                 auto* fm = FollowerManager::GetSingleton();
                 auto followers = fm->GetActiveFollowers();
                 for (auto* follower : followers) {
                     if (!follower || follower->IsDead()) continue;
-                    if (follower->GetParentCell() != cell) {
+                    auto* fCell = follower->GetParentCell();
+                    if (!fCell || fCell == cell) continue;
+
+                    const bool followerIsInterior = fCell->IsInteriorCell();
+                    auto* followerWorld = follower->GetWorldspace();
+
+                    // Yalnızca iç/dış mekan geçişi veya worldspace değişimi varsa (kapı/ışınlanma) taşı
+                    const bool crossedBoundary = (playerIsInterior != followerIsInterior) ||
+                                                 (playerIsInterior && followerIsInterior) ||
+                                                 (playerWorld != followerWorld);
+                    if (crossedBoundary) {
                         fm->TeleportFollowerToPlayer(follower->GetFormID());
                     }
                 }

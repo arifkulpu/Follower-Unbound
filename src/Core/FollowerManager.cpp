@@ -2172,6 +2172,17 @@ namespace
         // OStim sahnesi aktifse dokunma
         if (EventManager::IsOstimBusy()) return false;
 
+        // Oyuncunun ~1.2 metre (85 birim) arkasına konum hesapla (kafasından aşağı düşmeyi önler)
+        auto getPosBehindPlayer = [](RE::PlayerCharacter* p) -> RE::NiPoint3 {
+            const float angleZ = p->GetAngleZ();
+            constexpr float kDistBehind = 85.0f;
+            RE::NiPoint3 pos = p->GetPosition();
+            pos.x -= std::sin(angleZ) * kDistBehind;
+            pos.y -= std::cos(angleZ) * kDistBehind;
+            pos.z += 5.0f;
+            return pos;
+        };
+
         auto* playerCell = player->GetParentCell();
         auto* playerWorld = player->GetWorldspace();
         const bool destinationAllowsMounts = MountManager::AllowsMounts(playerCell, playerWorld);
@@ -2195,10 +2206,10 @@ namespace
             }
 
             // Takipçi atın üzerindeyken MoveTo(player) çağrılırsa motor atı da şehre ışınlar!
-            // Bu nedenle görev kuyruğuna (task) erteleyip iniş tamamlandığında YAYA olarak ışınla:
+            // Bu nedenle görev kuyruğuna (task) erteleyip iniş tamamlandığında YAYA olarak 1m geriye ışınla:
             if (auto* tasks = SKSE::GetTaskInterface()) {
                 const auto fid = formID;
-                tasks->AddTask([fid]() {
+                tasks->AddTask([fid, getPosBehindPlayer]() {
                     auto* p = RE::PlayerCharacter::GetSingleton();
                     auto* a = RE::TESForm::LookupByID<RE::Actor>(fid);
                     if (!p || !a || a->IsDead()) return;
@@ -2208,8 +2219,9 @@ namespace
                         MountManager::GetSingleton()->DismountHorse(a);
                     }
                     a->MoveTo(p);
+                    a->SetPosition(getPosBehindPlayer(p), true);
                     a->EvaluatePackage(false, false);
-                    logger::info("TeleportFollowerToPlayer: Teleported {} on foot to player position.", a->GetName());
+                    logger::info("TeleportFollowerToPlayer: Teleported {} on foot ~1.2m behind player.", a->GetName());
                 });
             }
             return true;
@@ -2223,8 +2235,9 @@ namespace
         }
 
         actor->MoveTo(player);
+        actor->SetPosition(getPosBehindPlayer(player), true);
         actor->EvaluatePackage(false, false);
-        logger::info("TeleportFollowerToPlayer: Teleported {} [{:08X}] to player position.", actor->GetName(), formID);
+        logger::info("TeleportFollowerToPlayer: Teleported {} [{:08X}] ~1.2m behind player.", actor->GetName(), formID);
         return true;
     }
 
@@ -2243,6 +2256,8 @@ namespace
         const float thresholdDist = settings->followerTeleportDistance;
         const float delaySec = settings->followerTeleportDelaySeconds;
         auto* playerCell = player->GetParentCell();
+        auto* playerWorld = player->GetWorldspace();
+        const bool playerIsInterior = playerCell ? playerCell->IsInteriorCell() : false;
 
         auto followers = GetActiveFollowers();
         for (auto* actor : followers) {
@@ -2252,28 +2267,26 @@ namespace
                 continue;
             }
 
-            // Hücre kontrolü: Oyuncu ile takipçi farklı hücrede mi?
+            // Hücre ve Worldspace kontrolü: Oyuncu ile takipçi farklı dünya / iç-dış mekanda mı?
             auto* actorCell = actor->GetParentCell();
-            const bool differentCell = (playerCell && actorCell && playerCell != actorCell);
+            auto* actorWorld = actor->GetWorldspace();
+            const bool actorIsInterior = actorCell ? actorCell->IsInteriorCell() : false;
+            const bool crossedWorldOrInterior = (playerIsInterior != actorIsInterior) ||
+                                                (playerIsInterior && actorIsInterior && playerCell != actorCell) ||
+                                                (playerWorld != actorWorld);
 
-            // Eğer aynı hücredeyse ve her ikisi de at üstündeyse, atlı takibe izin ver
-            if (!differentCell && player->IsOnMount() && MountManager::IsMountBusy(actor)) {
-                // At üstünde ama çok aşırı uzaksa (örn. 8000+ birim, takılmışsa) ışınla
-                float horseDist = player->GetPosition().GetDistance(actor->GetPosition());
-                if (horseDist < 8000.0f) {
-                    _farDistanceStartTime.erase(actor->GetFormID());
-                    continue;
-                }
-            } else if (!differentCell && MountManager::IsMountBusy(actor) && !player->IsOnMount()) {
-                // Oyuncu at üzerinde değil ama takipçi at üzerinde takılı kalmışsa attan indir
-                MountManager::GetSingleton()->DismountHorse(actor);
+            // Takipçi at üstündeyken veya ata binerken (MountBusy) otomatik ışınlama YAPMA!
+            // Ayrıca oyuncu at üstündeyken ve aynı açık dünyadaysak (ata binme/atlı takip süreci) ışınlama YAPMA!
+            if (!crossedWorldOrInterior && (player->IsOnMount() || MountManager::IsMountBusy(actor))) {
+                _farDistanceStartTime.erase(actor->GetFormID());
+                continue;
             }
 
-            float dist = differentCell ? 99999.0f : player->GetPosition().GetDistance(actor->GetPosition());
+            float dist = crossedWorldOrInterior ? 99999.0f : player->GetPosition().GetDistance(actor->GetPosition());
             const auto fid = actor->GetFormID();
 
-            // Farklı hücredeyse bekleme süresi kısa (3 saniye), aynı hücrede mesafe aşılmışsa normal süre
-            const float effectiveDelay = differentCell ? 3.0f : delaySec;
+            // Farklı dünya / iç-dış mekan geçişindeyse bekleme süresi kısa (3 saniye), aynı alanda mesafe aşılmışsa normal süre
+            const float effectiveDelay = crossedWorldOrInterior ? 3.0f : delaySec;
 
             if (dist > thresholdDist) {
                 auto it = _farDistanceStartTime.find(fid);
