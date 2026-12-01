@@ -320,6 +320,15 @@ namespace FollowerUnbound
         // Savaştaki veya 3D yüklü olmayan aktörlerde kın alma güvenli değil.
         if (!actor || actor->IsDead() || actor->IsInCombat() || !actor->Is3DLoaded() || IsRidingWithPlayer(actor)) return;
 
+        // Oyuncunun silahı çekiliyse takipçinin silahını kınına sokmaya çalışma!
+        // Çünkü Skyrim'in takipçi yapay zekası oyuncu silahını çektiği sürece takipçiyi de
+        // silah çekmeye zorlar; kına sokulursa sürekli çıkarıp sokma döngüsü oluşur.
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            if (auto* pState = player->AsActorState(); pState && pState->GetWeaponState() != RE::WEAPON_STATE::kSheathed) {
+                return;
+            }
+        }
+
         auto* actorState = actor->AsActorState();
         if (!actorState) return;
 

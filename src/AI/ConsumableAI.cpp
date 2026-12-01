@@ -519,8 +519,13 @@ namespace FollowerUnbound
             return;
         }
 
-        // Yeme/içme başlamadan önce silah tam kınında olmalıdır (kSheathed).
-        // Silah çekiliyse veya kınına giriyorsa, kına koymayı tetikle ve bu tick'te bekle (sonraki tick'te dener).
+        // Yeme/içme başlamadan önce oyuncunun ve takipçinin silahı tam kınında olmalıdır (kSheathed).
+        // Oyuncunun silahı çekiliyse bekle (aksi halde takipçi silahını sürekli çekip kına koyar).
+        if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+            if (auto* pState = player->AsActorState(); pState && pState->GetWeaponState() != RE::WEAPON_STATE::kSheathed) {
+                return;
+            }
+        }
         if (auto* state = follower->AsActorState()) {
             if (state->GetWeaponState() != RE::WEAPON_STATE::kSheathed) {
                 AnimationManager::GetSingleton()->SheatheWeapon(follower);
